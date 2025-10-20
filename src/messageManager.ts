@@ -11,18 +11,28 @@ import {
   type UUID,
   createUniqueUuid,
   logger,
-} from '@elizaos/core';
-import type { Chat, Message, ReactionType, Update, Document } from '@telegraf/types';
-import type { Context, NarrowedContext, Telegraf } from 'telegraf';
-import { Markup } from 'telegraf';
+} from "@elizaos/core";
+import type {
+  Chat,
+  Message,
+  ReactionType,
+  Update,
+  Document,
+} from "@telegraf/types";
+import type { Context, NarrowedContext, Telegraf } from "telegraf";
+import { Markup } from "telegraf";
 import {
   type TelegramContent,
   TelegramEventTypes,
   type TelegramMessageSentPayload,
   type TelegramReactionReceivedPayload,
-} from './types';
-import { convertToTelegramButtons, convertMarkdownToTelegram, cleanText } from './utils';
-import fs from 'fs';
+} from "./types";
+import {
+  convertToTelegramButtons,
+  convertMarkdownToTelegram,
+  cleanText,
+} from "./utils";
+import fs from "fs";
 
 /**
  * Interface for structured document processing results.
@@ -43,11 +53,11 @@ interface DocumentProcessingResult {
  * @readonly
  */
 export enum MediaType {
-  PHOTO = 'photo',
-  VIDEO = 'video',
-  DOCUMENT = 'document',
-  AUDIO = 'audio',
-  ANIMATION = 'animation',
+  PHOTO = "photo",
+  VIDEO = "video",
+  DOCUMENT = "document",
+  AUDIO = "audio",
+  ANIMATION = "animation",
 }
 
 const MAX_MESSAGE_LENGTH = 4096; // Telegram's max message length
@@ -55,11 +65,11 @@ const MAX_MESSAGE_LENGTH = 4096; // Telegram's max message length
 const getChannelType = (chat: Chat): ChannelType => {
   // Use a switch statement for clarity and exhaustive checks
   switch (chat.type) {
-    case 'private':
+    case "private":
       return ChannelType.DM;
-    case 'group':
-    case 'supergroup':
-    case 'channel':
+    case "group":
+    case "supergroup":
+    case "channel":
       return ChannelType.GROUP;
     default:
       throw new Error(`Unrecognized Telegram chat type: ${(chat as any).type}`);
@@ -91,34 +101,38 @@ export class MessageManager {
    * @param {Message} message - The Telegram message object containing the image.
    * @returns {Promise<{ description: string } | null>} The description of the processed image or null if no image found.
    */
-  async processImage(message: Message): Promise<{ description: string } | null> {
+  async processImage(
+    message: Message,
+  ): Promise<{ description: string } | null> {
     try {
       let imageUrl: string | null = null;
 
       logger.info(`Telegram Message: ${JSON.stringify(message, null, 2)}`);
 
-      if ('photo' in message && message.photo?.length > 0) {
+      if ("photo" in message && message.photo?.length > 0) {
         const photo = message.photo[message.photo.length - 1];
         const fileLink = await this.bot.telegram.getFileLink(photo.file_id);
         imageUrl = fileLink.toString();
       } else if (
-        'document' in message &&
-        message.document?.mime_type?.startsWith('image/') &&
-        !message.document?.mime_type?.startsWith('application/pdf')
+        "document" in message &&
+        message.document?.mime_type?.startsWith("image/") &&
+        !message.document?.mime_type?.startsWith("application/pdf")
       ) {
-        const fileLink = await this.bot.telegram.getFileLink(message.document.file_id);
+        const fileLink = await this.bot.telegram.getFileLink(
+          message.document.file_id,
+        );
         imageUrl = fileLink.toString();
       }
 
       if (imageUrl) {
         const { title, description } = await this.runtime.useModel(
           ModelType.IMAGE_DESCRIPTION,
-          imageUrl
+          imageUrl,
         );
         return { description: `[Image: ${title}\n${description}]` };
       }
     } catch (error) {
-      console.error('❌ Error processing image:', error);
+      console.error("❌ Error processing image:", error);
     }
 
     return null;
@@ -131,9 +145,11 @@ export class MessageManager {
    * @param {Message} message - The Telegram message object containing the document.
    * @returns {Promise<{ description: string } | null>} The description of the processed document or null if no document found.
    */
-  async processDocument(message: Message): Promise<DocumentProcessingResult | null> {
+  async processDocument(
+    message: Message,
+  ): Promise<DocumentProcessingResult | null> {
     try {
-      if (!('document' in message) || !message.document) {
+      if (!("document" in message) || !message.document) {
         return null;
       }
 
@@ -142,7 +158,7 @@ export class MessageManager {
       const documentUrl = fileLink.toString();
 
       logger.info(
-        `Processing document: ${document.file_name} (${document.mime_type}, ${document.file_size} bytes)`
+        `Processing document: ${document.file_name} (${document.mime_type}, ${document.file_size} bytes)`,
       );
 
       // Centralized document processing based on MIME type
@@ -153,15 +169,15 @@ export class MessageManager {
 
       // Generic fallback for unsupported types
       return {
-        title: `Document: ${document.file_name || 'Unknown Document'}`,
-        fullText: '',
-        formattedDescription: `[Document: ${document.file_name || 'Unknown Document'}\nType: ${document.mime_type || 'unknown'}\nSize: ${document.file_size || 0} bytes]`,
-        fileName: document.file_name || 'Unknown Document',
+        title: `Document: ${document.file_name || "Unknown Document"}`,
+        fullText: "",
+        formattedDescription: `[Document: ${document.file_name || "Unknown Document"}\nType: ${document.mime_type || "unknown"}\nSize: ${document.file_size || 0} bytes]`,
+        fileName: document.file_name || "Unknown Document",
         mimeType: document.mime_type,
         fileSize: document.file_size,
       };
     } catch (error) {
-      logger.error({ error }, 'Error processing document');
+      logger.error({ error }, "Error processing document");
       return null;
     }
   }
@@ -170,14 +186,16 @@ export class MessageManager {
    * Get the appropriate document processor based on MIME type.
    */
   private getDocumentProcessor(
-    mimeType?: string
-  ): ((document: Document, url: string) => Promise<DocumentProcessingResult>) | null {
+    mimeType?: string,
+  ):
+    | ((document: Document, url: string) => Promise<DocumentProcessingResult>)
+    | null {
     if (!mimeType) return null;
 
     const processors = {
-      'application/pdf': this.processPdfDocument.bind(this),
-      'text/': this.processTextDocument.bind(this), // covers text/plain, text/csv, text/markdown, etc.
-      'application/json': this.processTextDocument.bind(this),
+      "application/pdf": this.processPdfDocument.bind(this),
+      "text/": this.processTextDocument.bind(this), // covers text/plain, text/csv, text/markdown, etc.
+      "application/json": this.processTextDocument.bind(this),
     };
 
     for (const [pattern, processor] of Object.entries(processors)) {
@@ -194,17 +212,17 @@ export class MessageManager {
    */
   private async processPdfDocument(
     document: Document,
-    documentUrl: string
+    documentUrl: string,
   ): Promise<DocumentProcessingResult> {
     try {
       const pdfService = this.runtime.getService(ServiceType.PDF) as any;
       if (!pdfService) {
-        logger.warn('PDF service not available, using fallback');
+        logger.warn("PDF service not available, using fallback");
         return {
-          title: `PDF Document: ${document.file_name || 'Unknown Document'}`,
-          fullText: '',
-          formattedDescription: `[PDF Document: ${document.file_name || 'Unknown Document'}\nSize: ${document.file_size || 0} bytes\nUnable to extract text content]`,
-          fileName: document.file_name || 'Unknown Document',
+          title: `PDF Document: ${document.file_name || "Unknown Document"}`,
+          fullText: "",
+          formattedDescription: `[PDF Document: ${document.file_name || "Unknown Document"}\nSize: ${document.file_size || 0} bytes\nUnable to extract text content]`,
+          fileName: document.file_name || "Unknown Document",
           mimeType: document.mime_type,
           fileSize: document.file_size,
         };
@@ -218,22 +236,24 @@ export class MessageManager {
       const pdfBuffer = await response.arrayBuffer();
       const text = await pdfService.convertPdfToText(Buffer.from(pdfBuffer));
 
-      logger.info(`PDF processed successfully: ${text.length} characters extracted`);
+      logger.info(
+        `PDF processed successfully: ${text.length} characters extracted`,
+      );
       return {
-        title: document.file_name || 'Unknown Document',
+        title: document.file_name || "Unknown Document",
         fullText: text,
-        formattedDescription: `[PDF Document: ${document.file_name || 'Unknown Document'}\nSize: ${document.file_size || 0} bytes\nText extracted successfully: ${text.length} characters]`,
-        fileName: document.file_name || 'Unknown Document',
+        formattedDescription: `[PDF Document: ${document.file_name || "Unknown Document"}\nSize: ${document.file_size || 0} bytes\nText extracted successfully: ${text.length} characters]`,
+        fileName: document.file_name || "Unknown Document",
         mimeType: document.mime_type,
         fileSize: document.file_size,
       };
     } catch (error) {
-      logger.error({ error }, 'Error processing PDF document');
+      logger.error({ error }, "Error processing PDF document");
       return {
-        title: `PDF Document: ${document.file_name || 'Unknown Document'}`,
-        fullText: '',
-        formattedDescription: `[PDF Document: ${document.file_name || 'Unknown Document'}\nSize: ${document.file_size || 0} bytes\nError: Unable to extract text content]`,
-        fileName: document.file_name || 'Unknown Document',
+        title: `PDF Document: ${document.file_name || "Unknown Document"}`,
+        fullText: "",
+        formattedDescription: `[PDF Document: ${document.file_name || "Unknown Document"}\nSize: ${document.file_size || 0} bytes\nError: Unable to extract text content]`,
+        fileName: document.file_name || "Unknown Document",
         mimeType: document.mime_type,
         fileSize: document.file_size,
       };
@@ -245,7 +265,7 @@ export class MessageManager {
    */
   private async processTextDocument(
     document: Document,
-    documentUrl: string
+    documentUrl: string,
   ): Promise<DocumentProcessingResult> {
     try {
       const response = await fetch(documentUrl);
@@ -255,22 +275,24 @@ export class MessageManager {
 
       const text = await response.text();
 
-      logger.info(`Text document processed successfully: ${text.length} characters extracted`);
+      logger.info(
+        `Text document processed successfully: ${text.length} characters extracted`,
+      );
       return {
-        title: document.file_name || 'Unknown Document',
+        title: document.file_name || "Unknown Document",
         fullText: text,
-        formattedDescription: `[Text Document: ${document.file_name || 'Unknown Document'}\nSize: ${document.file_size || 0} bytes\nText extracted successfully: ${text.length} characters]`,
-        fileName: document.file_name || 'Unknown Document',
+        formattedDescription: `[Text Document: ${document.file_name || "Unknown Document"}\nSize: ${document.file_size || 0} bytes\nText extracted successfully: ${text.length} characters]`,
+        fileName: document.file_name || "Unknown Document",
         mimeType: document.mime_type,
         fileSize: document.file_size,
       };
     } catch (error) {
-      logger.error({ error }, 'Error processing text document');
+      logger.error({ error }, "Error processing text document");
       return {
-        title: `Text Document: ${document.file_name || 'Unknown Document'}`,
-        fullText: '',
-        formattedDescription: `[Text Document: ${document.file_name || 'Unknown Document'}\nSize: ${document.file_size || 0} bytes\nError: Unable to read content]`,
-        fileName: document.file_name || 'Unknown Document',
+        title: `Text Document: ${document.file_name || "Unknown Document"}`,
+        fullText: "",
+        formattedDescription: `[Text Document: ${document.file_name || "Unknown Document"}\nSize: ${document.file_size || 0} bytes\nError: Unable to read content]`,
+        fileName: document.file_name || "Unknown Document",
         mimeType: document.mime_type,
         fileSize: document.file_size,
       };
@@ -285,26 +307,28 @@ export class MessageManager {
    * @returns {Promise<{ processedContent: string; attachments: Media[] }>} Processed content and media attachments
    */
   async processMessage(
-    message: Message
+    message: Message,
   ): Promise<{ processedContent: string; attachments: Media[] }> {
-    let processedContent = '';
+    let processedContent = "";
     let attachments: Media[] = [];
 
     // Get message text
-    if ('text' in message && message.text) {
+    if ("text" in message && message.text) {
       processedContent = message.text;
-    } else if ('caption' in message && message.caption) {
+    } else if ("caption" in message && message.caption) {
       processedContent = message.caption as string;
     }
 
     // Process documents
-    if ('document' in message && message.document) {
+    if ("document" in message && message.document) {
       const document = message.document;
       const documentInfo = await this.processDocument(message);
 
       if (documentInfo) {
         try {
-          const fileLink = await this.bot.telegram.getFileLink(document.file_id);
+          const fileLink = await this.bot.telegram.getFileLink(
+            document.file_id,
+          );
 
           // Use structured data directly instead of regex parsing
           const title = documentInfo.title;
@@ -320,38 +344,45 @@ export class MessageManager {
             id: document.file_id,
             url: fileLink.toString(),
             title: title,
-            source: document.mime_type?.startsWith('application/pdf') ? 'PDF' : 'Document',
+            source: document.mime_type?.startsWith("application/pdf")
+              ? "PDF"
+              : "Document",
             description: documentInfo.formattedDescription,
             text: fullText,
           });
-          logger.info(`Document processed successfully: ${documentInfo.fileName}`);
+          logger.info(
+            `Document processed successfully: ${documentInfo.fileName}`,
+          );
         } catch (error) {
-          logger.error({ error }, `Error processing document ${documentInfo.fileName}`);
+          logger.error(
+            { error },
+            `Error processing document ${documentInfo.fileName}`,
+          );
           // Add a fallback attachment even if processing failed
           attachments.push({
             id: document.file_id,
-            url: '',
+            url: "",
             title: `Document: ${documentInfo.fileName}`,
-            source: 'Document',
+            source: "Document",
             description: `Document processing failed: ${documentInfo.fileName}`,
-            text: `Document: ${documentInfo.fileName}\nSize: ${documentInfo.fileSize || 0} bytes\nType: ${documentInfo.mimeType || 'unknown'}`,
+            text: `Document: ${documentInfo.fileName}\nSize: ${documentInfo.fileSize || 0} bytes\nType: ${documentInfo.mimeType || "unknown"}`,
           });
         }
       } else {
         // Add a basic attachment even if documentInfo is null
         attachments.push({
           id: document.file_id,
-          url: '',
-          title: `Document: ${document.file_name || 'Unknown Document'}`,
-          source: 'Document',
-          description: `Document: ${document.file_name || 'Unknown Document'}`,
-          text: `Document: ${document.file_name || 'Unknown Document'}\nSize: ${document.file_size || 0} bytes\nType: ${document.mime_type || 'unknown'}`,
+          url: "",
+          title: `Document: ${document.file_name || "Unknown Document"}`,
+          source: "Document",
+          description: `Document: ${document.file_name || "Unknown Document"}`,
+          text: `Document: ${document.file_name || "Unknown Document"}\nSize: ${document.file_size || 0} bytes\nType: ${document.mime_type || "unknown"}`,
         });
       }
     }
 
     // Process images
-    if ('photo' in message && message.photo?.length > 0) {
+    if ("photo" in message && message.photo?.length > 0) {
       const imageInfo = await this.processImage(message);
       if (imageInfo) {
         const photo = message.photo[message.photo.length - 1];
@@ -359,8 +390,8 @@ export class MessageManager {
         attachments.push({
           id: photo.file_id,
           url: fileLink.toString(),
-          title: 'Image Attachment',
-          source: 'Image',
+          title: "Image Attachment",
+          source: "Image",
           description: imageInfo.description,
           text: imageInfo.description,
         });
@@ -368,7 +399,7 @@ export class MessageManager {
     }
 
     logger.info(
-      `Message processed - Content: ${processedContent ? 'yes' : 'no'}, Attachments: ${attachments.length}`
+      `Message processed - Content: ${processedContent ? "yes" : "no"}, Attachments: ${attachments.length}`,
     );
 
     return { processedContent, attachments };
@@ -385,15 +416,113 @@ export class MessageManager {
   async sendMessageInChunks(
     ctx: Context,
     content: TelegramContent,
-    replyToMessageId?: number
+    replyToMessageId?: number,
   ): Promise<Message.TextMessage[]> {
     if (content.attachments && content.attachments.length > 0) {
-      content.attachments.map(async (attachment: Media) => {
+      // Convert buttons for later use
+      const telegramButtons = convertToTelegramButtons(content.buttons ?? []);
+      const hasButtons = telegramButtons && telegramButtons.length > 0;
+
+      // Use awaited for-loop instead of map(async...) to ensure media sends complete
+      for (const attachment of content.attachments) {
+        const url = attachment.url || "";
+        const ct = (attachment.contentType || "").toLowerCase();
+        const isVideo = /^video\//.test(ct) || /\.mp4(\?|$)/i.test(url);
+        const isGif = ct === "image/gif" || /\.gif(\?|$)/i.test(url);
+        const isImage =
+          /^image\//.test(ct) || /\.(png|jpe?g|webp)(\?|$)/i.test(url);
+
+        // Route to Telegram media methods for inline preview/player
+        if (isVideo) {
+          try {
+            await ctx.replyWithVideo(url, {
+              caption: content.text || undefined,
+              supports_streaming: true,
+              reply_parameters: replyToMessageId
+                ? { message_id: replyToMessageId }
+                : undefined,
+            });
+            continue;
+          } catch (videoErr) {
+            // Fallback: send as document if video fails
+            try {
+              await ctx.replyWithDocument(url, {
+                caption: content.text || undefined,
+                reply_parameters: replyToMessageId
+                  ? { message_id: replyToMessageId }
+                  : undefined,
+              });
+              continue;
+            } catch (docErr) {
+              // Final fallback: send caption + clickable video link
+              const fallbackText =
+                (content.text ? content.text + "\n\n" : "") +
+                "🎬 Video: " +
+                url;
+              if (ctx.chat) {
+                await ctx.telegram.sendMessage(ctx.chat.id, fallbackText, {
+                  reply_parameters: replyToMessageId
+                    ? { message_id: replyToMessageId }
+                    : undefined,
+                  link_preview_options: { is_disabled: false },
+                });
+              }
+              continue;
+            }
+          }
+        }
+
+        // Handle animated GIFs separately from static images
+        if (isGif) {
+          try {
+            await ctx.replyWithAnimation(url, {
+              caption: content.text || undefined,
+              reply_parameters: replyToMessageId
+                ? { message_id: replyToMessageId }
+                : undefined,
+            });
+            continue;
+          } catch (gifErr) {
+            // Fallback: try as document if animation fails
+            try {
+              await ctx.replyWithDocument(url, {
+                caption: content.text || undefined,
+                reply_parameters: replyToMessageId
+                  ? { message_id: replyToMessageId }
+                  : undefined,
+              });
+              continue;
+            } catch (docErr) {
+              // Final fallback: send caption + link
+              const fallbackText =
+                (content.text ? content.text + "\n\n" : "") + "🎬 GIF: " + url;
+              if (ctx.chat) {
+                await ctx.telegram.sendMessage(ctx.chat.id, fallbackText, {
+                  reply_parameters: replyToMessageId
+                    ? { message_id: replyToMessageId }
+                    : undefined,
+                  link_preview_options: { is_disabled: false },
+                });
+              }
+              continue;
+            }
+          }
+        }
+
+        if (isImage) {
+          await ctx.replyWithPhoto(url, {
+            caption: content.text || undefined,
+            reply_parameters: replyToMessageId
+              ? { message_id: replyToMessageId }
+              : undefined,
+          });
+          continue;
+        }
+
+        // Fallback: check other media types using legacy typeMap
         const typeMap: { [key: string]: MediaType } = {
-          'image/gif': MediaType.ANIMATION,
-          image: MediaType.PHOTO,
+          "image/gif": MediaType.ANIMATION,
           doc: MediaType.DOCUMENT,
-          video: MediaType.VIDEO,
           audio: MediaType.AUDIO,
         };
 
@@ -406,39 +535,67 @@ export class MessageManager {
           }
         }
 
-        if (!mediaType) {
-          throw new Error(
-            `Unsupported Telegram attachment content type: ${attachment.contentType}`
+        if (mediaType) {
+          await this.sendMedia(
+            ctx,
+            attachment.url,
+            mediaType,
+            attachment.description,
           );
+        } else {
+          // Final fallback: plain text link with preview enabled
+          if (ctx.chat) {
+            await ctx.telegram.sendMessage(ctx.chat.id, url, {
+              reply_parameters: replyToMessageId
+                ? { message_id: replyToMessageId }
+                : undefined,
+              link_preview_options: { is_disabled: false },
+            });
+          }
         }
+      }
 
-        await this.sendMedia(ctx, attachment.url, mediaType, attachment.description);
-      });
+      // Send buttons in a follow-up message if present
+      if (hasButtons && ctx.chat) {
+        await ctx.telegram.sendMessage(ctx.chat.id, "👇 More info:", {
+          reply_parameters: replyToMessageId
+            ? { message_id: replyToMessageId }
+            : undefined,
+          ...Markup.inlineKeyboard(telegramButtons),
+        });
+      }
+
       return [];
     } else {
-      const chunks = this.splitMessage(content.text ?? '');
+      const chunks = this.splitMessage(content.text ?? "");
       const sentMessages: Message.TextMessage[] = [];
 
       const telegramButtons = convertToTelegramButtons(content.buttons ?? []);
 
       if (!ctx.chat) {
-        logger.error('sendMessageInChunks: ctx.chat is undefined');
+        logger.error("sendMessageInChunks: ctx.chat is undefined");
         return [];
       }
-      await ctx.telegram.sendChatAction(ctx.chat.id, 'typing');
+      await ctx.telegram.sendChatAction(ctx.chat.id, "typing");
 
       for (let i = 0; i < chunks.length; i++) {
         const chunk = convertMarkdownToTelegram(chunks[i]);
         if (!ctx.chat) {
-          logger.error('sendMessageInChunks loop: ctx.chat is undefined');
+          logger.error("sendMessageInChunks loop: ctx.chat is undefined");
           continue;
         }
-        const sentMessage = (await ctx.telegram.sendMessage(ctx.chat.id, chunk, {
-          reply_parameters:
-            i === 0 && replyToMessageId ? { message_id: replyToMessageId } : undefined,
-          parse_mode: 'MarkdownV2',
-          ...Markup.inlineKeyboard(telegramButtons),
-        })) as Message.TextMessage;
+        const sentMessage = (await ctx.telegram.sendMessage(
+          ctx.chat.id,
+          chunk,
+          {
+            reply_parameters:
+              i === 0 && replyToMessageId
+                ? { message_id: replyToMessageId }
+                : undefined,
+            parse_mode: "MarkdownV2",
+            ...Markup.inlineKeyboard(telegramButtons),
+          },
+        )) as Message.TextMessage;
 
         sentMessages.push(sentMessage);
       }
@@ -461,7 +618,7 @@ export class MessageManager {
     ctx: Context,
     mediaPath: string,
     type: MediaType,
-    caption?: string
+    caption?: string,
   ): Promise<void> {
     try {
       const isUrl = /^(http|https):\/\//.test(mediaPath);
@@ -480,7 +637,7 @@ export class MessageManager {
       }
 
       if (!ctx.chat) {
-        throw new Error('sendMedia: ctx.chat is undefined');
+        throw new Error("sendMedia: ctx.chat is undefined");
       }
 
       if (isUrl) {
@@ -496,7 +653,7 @@ export class MessageManager {
 
         try {
           if (!ctx.chat) {
-            throw new Error('sendMedia (file): ctx.chat is undefined');
+            throw new Error("sendMedia (file): ctx.chat is undefined");
           }
           await sendFunction(ctx.chat.id, { source: fileStream }, { caption });
         } finally {
@@ -505,13 +662,14 @@ export class MessageManager {
       }
 
       logger.info(
-        `${type.charAt(0).toUpperCase() + type.slice(1)} sent successfully: ${mediaPath}`
+        `${type.charAt(0).toUpperCase() + type.slice(1)} sent successfully: ${mediaPath}`,
       );
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       logger.error(
         { originalError: error },
-        `Failed to send ${type}. Path: ${mediaPath}. Error: ${errorMessage}`
+        `Failed to send ${type}. Path: ${mediaPath}. Error: ${errorMessage}`,
       );
       throw error;
     }
@@ -526,12 +684,12 @@ export class MessageManager {
   private splitMessage(text: string): string[] {
     const chunks: string[] = [];
     if (!text) return chunks;
-    let currentChunk = '';
+    let currentChunk = "";
 
-    const lines = text.split('\n');
+    const lines = text.split("\n");
     for (const line of lines) {
       if (currentChunk.length + line.length + 1 <= MAX_MESSAGE_LENGTH) {
-        currentChunk += (currentChunk ? '\n' : '') + line;
+        currentChunk += (currentChunk ? "\n" : "") + line;
       } else {
         if (currentChunk) chunks.push(currentChunk);
         currentChunk = line;
@@ -555,27 +713,36 @@ export class MessageManager {
 
     try {
       // Convert IDs to UUIDs
-      const entityId = createUniqueUuid(this.runtime, ctx.from.id.toString()) as UUID;
+      const entityId = createUniqueUuid(
+        this.runtime,
+        ctx.from.id.toString(),
+      ) as UUID;
 
       const threadId =
-        'is_topic_message' in message && message.is_topic_message
+        "is_topic_message" in message && message.is_topic_message
           ? message.message_thread_id?.toString()
           : undefined;
 
       // Add null check for ctx.chat
       if (!ctx.chat) {
-        logger.error('handleMessage: ctx.chat is undefined');
+        logger.error("handleMessage: ctx.chat is undefined");
         return;
       }
       // Generate room ID based on whether this is in a forum topic
-      const telegramRoomid = threadId ? `${ctx.chat.id}-${threadId}` : ctx.chat.id.toString();
+      const telegramRoomid = threadId
+        ? `${ctx.chat.id}-${threadId}`
+        : ctx.chat.id.toString();
       const roomId = createUniqueUuid(this.runtime, telegramRoomid) as UUID;
 
       // Get message ID (unique to channel)
-      const messageId = createUniqueUuid(this.runtime, message?.message_id?.toString());
+      const messageId = createUniqueUuid(
+        this.runtime,
+        message?.message_id?.toString(),
+      );
 
       // Process message content and attachments
-      const { processedContent, attachments } = await this.processMessage(message);
+      const { processedContent, attachments } =
+        await this.processMessage(message);
 
       // Clean processedContent and attachments to avoid NULL characters
       const cleanedContent = cleanText(processedContent);
@@ -594,14 +761,14 @@ export class MessageManager {
       const chat = message.chat as Chat;
       const channelType = getChannelType(chat);
 
-      const sourceId = createUniqueUuid(this.runtime, '' + chat.id);
+      const sourceId = createUniqueUuid(this.runtime, "" + chat.id);
 
       await this.runtime.ensureConnection({
         entityId,
         roomId,
         userName: ctx.from.username,
         name: ctx.from.first_name,
-        source: 'telegram',
+        source: "telegram",
         channelId: telegramRoomid,
         serverId: undefined,
         type: channelType,
@@ -616,13 +783,16 @@ export class MessageManager {
         agentId: this.runtime.agentId,
         roomId,
         content: {
-          text: cleanedContent || ' ',
+          text: cleanedContent || " ",
           attachments: cleanedAttachments,
-          source: 'telegram',
+          source: "telegram",
           channelType: channelType,
           inReplyTo:
-            'reply_to_message' in message && message.reply_to_message
-              ? createUniqueUuid(this.runtime, message.reply_to_message.message_id.toString())
+            "reply_to_message" in message && message.reply_to_message
+              ? createUniqueUuid(
+                  this.runtime,
+                  message.reply_to_message.message_id.toString(),
+                )
               : undefined,
         },
         metadata: {
@@ -635,29 +805,39 @@ export class MessageManager {
           sourceId,
           // why message? all Memories contain content (which is basically a message)
           // what are the other types? see MemoryType
-          type: 'message', // MemoryType.MESSAGE
+          type: "message", // MemoryType.MESSAGE
           // scope: `shared`, `private`, or `room`
         },
         createdAt: message.date * 1000,
       };
 
       // Create callback for handling responses
-      const callback: HandlerCallback = async (content: Content, _files?: string[]) => {
+      const callback: HandlerCallback = async (
+        content: Content,
+        _files?: string[],
+      ) => {
         try {
           // If response is from reasoning do not send it.
           if (!content.text) return [];
 
           let sentMessages: boolean | Message.TextMessage[] = false;
           // channelType target === 'telegram'
-          if (content?.channelType === 'DM') {
+          if (content?.channelType === "DM") {
             sentMessages = [];
             if (ctx.from) {
               // FIXME split on 4096 chars
-              const res = await this.bot.telegram.sendMessage(ctx.from.id, content.text);
+              const res = await this.bot.telegram.sendMessage(
+                ctx.from.id,
+                content.text,
+              );
               sentMessages.push(res);
             }
           } else {
-            sentMessages = await this.sendMessageInChunks(ctx, content, message.message_id);
+            sentMessages = await this.sendMessageInChunks(
+              ctx,
+              content,
+              message.message_id,
+            );
           }
 
           if (!Array.isArray(sentMessages)) return [];
@@ -667,13 +847,16 @@ export class MessageManager {
             const sentMessage = sentMessages[i];
 
             const responseMemory: Memory = {
-              id: createUniqueUuid(this.runtime, sentMessage.message_id.toString()),
+              id: createUniqueUuid(
+                this.runtime,
+                sentMessage.message_id.toString(),
+              ),
               entityId: this.runtime.agentId,
               agentId: this.runtime.agentId,
               roomId,
               content: {
                 ...content,
-                source: 'telegram',
+                source: "telegram",
                 text: sentMessage.text,
                 inReplyTo: messageId,
                 channelType: channelType,
@@ -681,13 +864,13 @@ export class MessageManager {
               createdAt: sentMessage.date * 1000,
             };
 
-            await this.runtime.createMemory(responseMemory, 'messages');
+            await this.runtime.createMemory(responseMemory, "messages");
             memories.push(responseMemory);
           }
 
           return memories;
         } catch (error) {
-          logger.error({ error }, 'Error in message callback');
+          logger.error({ error }, "Error in message callback");
           return [];
         }
       };
@@ -695,12 +878,16 @@ export class MessageManager {
       // Call the message handler directly instead of emitting events
       // This provides a clearer, more traceable flow for message processing
       if (!this.runtime.messageService) {
-        logger.error('Message service is not available');
+        logger.error("Message service is not available");
         throw new Error(
-          'Message service is not initialized. Ensure the message service is properly configured.'
+          "Message service is not initialized. Ensure the message service is properly configured.",
         );
       }
-      await this.runtime.messageService.handleMessage(this.runtime, memory, callback);
+      await this.runtime.messageService.handleMessage(
+        this.runtime,
+        memory,
+        callback,
+      );
     } catch (error) {
       logger.error(
         {
@@ -709,7 +896,7 @@ export class MessageManager {
           messageId: ctx.message?.message_id,
           from: ctx.from?.username || ctx.from?.id,
         },
-        'Error handling Telegram message'
+        "Error handling Telegram message",
       );
       throw error;
     }
@@ -721,7 +908,7 @@ export class MessageManager {
    * @returns {Promise<void>} A Promise that resolves when the reaction handling is complete
    */
   public async handleReaction(
-    ctx: NarrowedContext<Context<Update>, Update.MessageReactionUpdate>
+    ctx: NarrowedContext<Context<Update>, Update.MessageReactionUpdate>,
   ): Promise<void> {
     // Ensure we have the necessary data
     if (!ctx.update.message_reaction || !ctx.from) return;
@@ -740,12 +927,15 @@ export class MessageManager {
     const reactionEmoji = (reaction.new_reaction[0] as ReactionType).type; // Assuming ReactionType has 'type' for emoji
 
     try {
-      const entityId = createUniqueUuid(this.runtime, ctx.from.id.toString()) as UUID;
+      const entityId = createUniqueUuid(
+        this.runtime,
+        ctx.from.id.toString(),
+      ) as UUID;
       const roomId = createUniqueUuid(this.runtime, ctx.chat.id.toString());
 
       const reactionId = createUniqueUuid(
         this.runtime,
-        `${reaction.message_id}-${ctx.from.id}-${Date.now()}`
+        `${reaction.message_id}-${ctx.from.id}-${Date.now()}`,
       );
 
       // Create reaction memory
@@ -756,9 +946,12 @@ export class MessageManager {
         roomId,
         content: {
           channelType: getChannelType(reaction.chat as Chat),
-          text: `Reacted with: ${reactionType === 'emoji' ? reactionEmoji : reactionType}`,
-          source: 'telegram',
-          inReplyTo: createUniqueUuid(this.runtime, reaction.message_id.toString()),
+          text: `Reacted with: ${reactionType === "emoji" ? reactionEmoji : reactionType}`,
+          source: "telegram",
+          inReplyTo: createUniqueUuid(
+            this.runtime,
+            reaction.message_id.toString(),
+          ),
         },
         createdAt: Date.now(),
       };
@@ -767,10 +960,13 @@ export class MessageManager {
       const callback: HandlerCallback = async (content: Content) => {
         try {
           // Add null check for content.text
-          const replyText = content.text ?? '';
+          const replyText = content.text ?? "";
           const sentMessage = await ctx.reply(replyText);
           const responseMemory: Memory = {
-            id: createUniqueUuid(this.runtime, sentMessage.message_id.toString()),
+            id: createUniqueUuid(
+              this.runtime,
+              sentMessage.message_id.toString(),
+            ),
             entityId: this.runtime.agentId,
             agentId: this.runtime.agentId,
             roomId,
@@ -782,7 +978,7 @@ export class MessageManager {
           };
           return [responseMemory];
         } catch (error) {
-          logger.error({ error }, 'Error in reaction callback');
+          logger.error({ error }, "Error in reaction callback");
           return [];
         }
       };
@@ -792,10 +988,10 @@ export class MessageManager {
         runtime: this.runtime,
         message: memory,
         callback,
-        source: 'telegram',
+        source: "telegram",
         ctx,
         originalMessage: originalMessagePlaceholder as Message, // Cast needed due to placeholder
-        reactionString: reactionType === 'emoji' ? reactionEmoji : reactionType,
+        reactionString: reactionType === "emoji" ? reactionEmoji : reactionType,
         originalReaction: reaction.new_reaction[0] as ReactionType,
       } as TelegramReactionReceivedPayload);
 
@@ -804,20 +1000,21 @@ export class MessageManager {
         runtime: this.runtime,
         message: memory,
         callback,
-        source: 'telegram',
+        source: "telegram",
         ctx,
         originalMessage: originalMessagePlaceholder as Message, // Cast needed due to placeholder
-        reactionString: reactionType === 'emoji' ? reactionEmoji : reactionType,
+        reactionString: reactionType === "emoji" ? reactionEmoji : reactionType,
         originalReaction: reaction.new_reaction[0] as ReactionType,
       } as TelegramReactionReceivedPayload);
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       logger.error(
         {
           error: errorMessage,
           originalError: error,
         },
-        'Error handling reaction'
+        "Error handling reaction",
       );
     }
   }
@@ -832,7 +1029,7 @@ export class MessageManager {
   public async sendMessage(
     chatId: number | string,
     content: Content,
-    replyToMessageId?: number
+    replyToMessageId?: number,
   ): Promise<Message.TextMessage[]> {
     try {
       // Create a context-like object for sending
@@ -844,7 +1041,7 @@ export class MessageManager {
       const sentMessages = await this.sendMessageInChunks(
         ctx as Context,
         content,
-        replyToMessageId
+        replyToMessageId,
       );
 
       if (!sentMessages?.length) return [];
@@ -863,16 +1060,19 @@ export class MessageManager {
           content: {
             ...content,
             text: sentMessage.text,
-            source: 'telegram',
+            source: "telegram",
             channelType: getChannelType({
-              id: typeof chatId === 'string' ? Number.parseInt(chatId, 10) : chatId,
-              type: 'private', // Default to private, will be overridden if in context
+              id:
+                typeof chatId === "string"
+                  ? Number.parseInt(chatId, 10)
+                  : chatId,
+              type: "private", // Default to private, will be overridden if in context
             } as Chat),
           },
           createdAt: sentMessage.date * 1000,
         };
 
-        await this.runtime.createMemory(memory, 'messages');
+        await this.runtime.createMemory(memory, "messages");
         memories.push(memory);
       }
 
@@ -883,7 +1083,7 @@ export class MessageManager {
           content: content,
         },
         roomId,
-        source: 'telegram',
+        source: "telegram",
       });
 
       // Also emit platform-specific event
@@ -894,13 +1094,14 @@ export class MessageManager {
 
       return sentMessages;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       logger.error(
         {
           error: errorMessage,
           originalError: error,
         },
-        'Error sending message to Telegram'
+        "Error sending message to Telegram",
       );
       return [];
     }
