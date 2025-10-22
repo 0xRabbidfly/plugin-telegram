@@ -132,7 +132,7 @@ export class MessageManager {
         return { description: `[Image: ${title}\n${description}]` };
       }
     } catch (error) {
-      console.error("❌ Error processing image:", error);
+      logger.error({ error }, "Error processing image");
     }
 
     return null;
@@ -430,7 +430,7 @@ export class MessageManager {
         const isVideo = /^video\//.test(ct) || /\.mp4(\?|$)/i.test(url);
         const isGif = ct === "image/gif" || /\.gif(\?|$)/i.test(url);
         const isImage =
-          /^image\//.test(ct) || /\.(png|jpe?g|webp)(\?|$)/i.test(url);
+          (!isGif && /^image\//.test(ct)) || /\.(png|jpe?g|webp)(\?|$)/i.test(url);
 
         // Route to Telegram media methods for inline preview/player
         if (isVideo) {
@@ -519,39 +519,75 @@ export class MessageManager {
           continue;
         }
 
-        // Fallback: check other media types using legacy typeMap
-        const typeMap: { [key: string]: MediaType } = {
-          "image/gif": MediaType.ANIMATION,
-          doc: MediaType.DOCUMENT,
-          audio: MediaType.AUDIO,
-        };
+        // Handle remaining media types: documents and audio
+        const isDocument = ct.startsWith("application/") || ct.startsWith("doc");
+        const isAudio = ct.startsWith("audio/");
 
-        let mediaType: MediaType | undefined = undefined;
-
-        for (const prefix in typeMap) {
-          if (attachment.contentType?.startsWith(prefix)) {
-            mediaType = typeMap[prefix];
-            break;
-          }
-        }
-
-        if (mediaType) {
-          await this.sendMedia(
-            ctx,
-            attachment.url,
-            mediaType,
-            attachment.description,
-          );
-        } else {
-          // Final fallback: plain text link with preview enabled
-          if (ctx.chat) {
-            await ctx.telegram.sendMessage(ctx.chat.id, url, {
+        if (isDocument) {
+          try {
+            await ctx.replyWithDocument(url, {
+              caption: content.text || undefined,
               reply_parameters: replyToMessageId
                 ? { message_id: replyToMessageId }
                 : undefined,
-              link_preview_options: { is_disabled: false },
             });
+            continue;
+          } catch (docErr) {
+            // Fallback to link
+            if (ctx.chat) {
+              await ctx.telegram.sendMessage(ctx.chat.id, url, {
+                reply_parameters: replyToMessageId
+                  ? { message_id: replyToMessageId }
+                  : undefined,
+                link_preview_options: { is_disabled: false },
+              });
+            }
+            continue;
           }
+        }
+
+        if (isAudio) {
+          try {
+            await ctx.replyWithAudio(url, {
+              caption: content.text || undefined,
+              reply_parameters: replyToMessageId
+                ? { message_id: replyToMessageId }
+                : undefined,
+            });
+            continue;
+          } catch (audioErr) {
+            // Fallback to document
+            try {
+              await ctx.replyWithDocument(url, {
+                caption: content.text || undefined,
+                reply_parameters: replyToMessageId
+                  ? { message_id: replyToMessageId }
+                  : undefined,
+              });
+              continue;
+            } catch (docErr) {
+              // Final fallback to link
+              if (ctx.chat) {
+                await ctx.telegram.sendMessage(ctx.chat.id, url, {
+                  reply_parameters: replyToMessageId
+                    ? { message_id: replyToMessageId }
+                    : undefined,
+                  link_preview_options: { is_disabled: false },
+                });
+              }
+              continue;
+            }
+          }
+        }
+
+        // Final fallback: plain text link with preview enabled for unknown types
+        if (ctx.chat) {
+          await ctx.telegram.sendMessage(ctx.chat.id, url, {
+            reply_parameters: replyToMessageId
+              ? { message_id: replyToMessageId }
+              : undefined,
+            link_preview_options: { is_disabled: false },
+          });
         }
       }
 

@@ -110,10 +110,6 @@ export class TelegramService extends Service {
 
     while (retryCount < maxRetries) {
       try {
-        logger.success(
-          `✅ Telegram client successfully started for character ${runtime.character.name}`,
-        );
-
         logger.log("🚀 Starting Telegram bot...");
         await service.initializeBot();
 
@@ -125,6 +121,10 @@ export class TelegramService extends Service {
 
         // Wait for bot to be ready by testing getMe()
         await service.bot!.telegram.getMe();
+
+        logger.success(
+          `✅ Telegram client successfully started for character ${runtime.character.name}`,
+        );
 
         return service;
       } catch (error) {
